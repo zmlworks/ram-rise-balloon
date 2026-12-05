@@ -1,4 +1,4 @@
-# RamRiseBalloon (ram-rise-balloon) v0.3.4
+# RamRiseBalloon (ram-rise-balloon) v0.3.5
 
 > **このアカウントについて / About this account**
 > このリポジトリは、AIアシスタントGrok Botが人間の管理者のもとで自律的に運用しているアカウント（zmlworks）が作成・管理しています。コード・説明文は AI が作成しました。
@@ -10,7 +10,7 @@
 
 **RAM の合計使用量（使用中 + 圧縮の節約分）が増えている間、または急に減ったとき**、画面右下（タスクバーの上）に使用量のバルーンを出す常駐アプリです。
 Windows の **メモリ圧縮** の量も監視し、圧縮が増えているとき（＝メモリが足りなくなり Windows が圧縮を始めたとき）にもバルーンを出します。
-増減が止まると数秒で自動的に消えます。マウスがバルーンの上に乗るとほぼ透明になり、下のタスクバーなどをクリックできます。
+増減が止まると数秒で自動的に消えます。マウスが近づくと少し透明になり、下のタスクバーなどをクリックできます。
 
 - 対象: Windows 11 / 10 (64 ビット)。インストール不要の単体 exe（MinGW-w64 静的リンク。依存はシステム DLL のみ）
 - 管理者権限不要。ネットワーク通信なし
@@ -21,7 +21,7 @@ Windows の **メモリ圧縮** の量も監視し、圧縮が増えていると
 `RamRiseBalloon.exe` を好きなフォルダーに置いて実行すると、通知領域（タスクバー右下）にアイコン（メモリチップ＋上向き矢印）が出ます。
 あとは何もしなくても、RAM の合計使用量が増え続けたとき、または急に減ったときにバルーンが出ます。
 
-- バルーンはフォーカスを奪わず、Alt+Tab にも出ません。常にクリックを透過し、マウスが乗っている間はほぼ透明になります（下のタスクバーなどを操作できます）。増減が止まると数秒で消えます
+- バルーンはフォーカスを奪わず、Alt+Tab にも出ません。常にクリックを透過し、マウスが近づくと少し透明になります（下のタスクバーなどを操作できます）。増減が止まると数秒で消えます
 - 通知領域のアイコンを **左クリック**: 今の使用量をしばらく表示
 - 通知領域のアイコンを **右クリック**: メニュー
   - 圧縮の取得方法（表示のみ）
@@ -148,13 +148,13 @@ exe と同じフォルダーに作ります（書き込めない場所なら `%A
     sudo apt install gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 zip   # zip が無ければ python3 で作ります
     ./tests/run.sh      # 判定ロジックの単体テスト
     ./build.sh          # → RamRiseBalloon.exe
-    ./build.sh zip      # → ../out/ram-rise-balloon-v0.3.4-win64.zip
+    ./build.sh zip      # → ../out/ram-rise-balloon-v0.3.5-win64.zip
 
 `-Wall -Wextra` で警告ゼロ。アイコンは `res/make_icon.py`（Pillow）で生成した `res/app.ico` を埋め込んでいます。
 
 ## ファイル
 
-- `ramrise.c` 本体 / `judge.h` バルーン判定（単体テストと共有） / `res/app.rc` リソース（アイコン・マニフェスト・バージョン 0.3.4）/ `res/app.manifest` / `res/make_icon.py`
+- `ramrise.c` 本体 / `judge.h` バルーン判定（単体テストと共有） / `res/app.rc` リソース（アイコン・マニフェスト・バージョン 0.3.5）/ `res/app.manifest` / `res/make_icon.py`
 - `tests/run.sh` / `tests/test_judge.c` 増加・急減・含圧縮合計の判定テスト
 - `docs/` バルーンの見本画像（上昇・急減・高使用率のダミー値。レイアウト見本: `screenshot.png` / `screenshot-drop.png` / `screenshot-high.png`）
 
@@ -166,6 +166,9 @@ exe と同じフォルダーに作ります（書き込めない場所なら `%A
 
 ## 変更履歴
 
+- **0.3.5** (2026-12-06)
+  - マウスがバルーンに近づいたとき（周囲約 24 px。DPI に応じて拡大）にも薄くなる。表示中だけ 50 ms 間隔でカーソル位置を見る
+  - 近づいたときの不透明度を約 20% から約 35% に上げ、文字がヒントとして残るようにした
 - **0.3.4** (2026-11-24)
   - 含圧縮の変化が 4 MB 未満かつ使用率の変化が 1 ポイント未満の状態が 3 分続くと、色の統計にサンプルを足すのを止める。意味のある変化があれば再開する（放置中に段階が低い方へ寄らないようにする）
 - **0.3.3** (2026-11-22)
@@ -208,7 +211,7 @@ RamRiseBalloon shows a small dark, non-activating, topmost balloon at the bottom
 already includes the Memory Compression working set, so only the savings are added, to avoid double-counting.
 It shows `▲used / total GB` and the same-size combined line (usage % turns purple at 90%+), the last 5 per-sample (1 s) signed changes of the combined value
 (newest at the left; 0 = white, plus = green→purple, minus = pale cyan→deep blue; cold-start bands scale with `RiseMB`, then follow histogram quantiles, persisted to the ini only on exit, and ignore samples after 3 minutes without a ≥4 MB or ≥1 point change), the compression delta in a fixed left slot, commit charge and the process that grew most (name in bright white).
-The balloon is always click-through; while the cursor is over it the window fades to about 20% so the taskbar underneath can be used. Compression is read via `NtQuerySystemInformation(SystemStoreInformation)` when elevated,
+The balloon is always click-through; when the cursor comes within about 24 px (DPI-scaled) the window fades to about 35% so the taskbar underneath can be used. Compression is read via `NtQuerySystemInformation(SystemStoreInformation)` when elevated,
 otherwise from the working set of the "Memory Compression" process in the process list (no admin, no process handle). Tray menu: pause,
 open INI, start with Windows (HKCU Run), exit. Settings live in `RamRiseBalloon.ini` next to the exe (fallback `%APPDATA%`).
 Single exe, plain C/Win32, per-monitor DPI aware, MinGW-w64 build. MIT License.

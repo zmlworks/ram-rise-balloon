@@ -1,5 +1,5 @@
 /*
- * RamRiseBalloon (ram-rise-balloon) v0.3.4
+ * RamRiseBalloon (ram-rise-balloon) v0.3.5
  * RAM 使用量（圧縮分を足した合計）が増えている間、または急に減ったときに、
  * 画面右下に使用量のバルーンを出す常駐アプリ (Windows 10/11 x64)。
  * メモリ圧縮 (Memory Compression) の量も監視し、圧縮が増えているときもバルーンを出す。
@@ -22,7 +22,7 @@
 
 #define APP_NAME     L"RamRiseBalloon"
 #define APP_TITLE    L"RAM 上昇バルーン"
-#define APP_VER      L"0.3.4"
+#define APP_VER      L"0.3.5"
 #define INI_NAME     L"RamRiseBalloon.ini"
 #define MUTEX_NAME   L"Local\\zmlworks.RamRiseBalloon"
 #define RUN_KEY      L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
@@ -514,7 +514,7 @@ static int gStatIdleMs;     /* 意味のある変動が無いあいだの経過�
 static int gHold;           /* HoldSec をサンプル数にしたもの */
 static int gPeek;           /* 手動表示の残りサンプル数 */
 static int gShown;          /* 表示中 (フェードアウト中は 0) */
-static int gHover;          /* カーソルがバルーン矩形の上 */
+static int gHover;          /* カーソルがバルーン付近（余白込み） */
 
 /* アニメーション */
 static int   gAnimDir;      /* +1 表示中, -1 消去中, 0 停止 */
@@ -873,7 +873,7 @@ static void PresentBalloon(void)
     bf.BlendOp = AC_SRC_OVER; bf.BlendFlags = 0; bf.AlphaFormat = AC_SRC_ALPHA;
     {
         double vis = (gAnimDir >= 0 ? e : t);
-        if (gHover) vis *= 0.20;   /* カーソルが乗っている間は下をクリックできるよう薄くする */
+        if (gHover) vis *= 0.35;   /* 近づいている間は下をクリックできるよう薄くする（文字は残す） */
         bf.SourceConstantAlpha = (BYTE)(gS.opacity * vis + 0.5);
     }
     UpdateLayeredWindow(gBal, NULL, &pt, &sz, gMemDC, &src, 0, &bf, ULW_ALPHA);
@@ -893,8 +893,10 @@ static void HoverTick(void)
     RECT r;
     int over = 0;
     if (gBal && IsWindowVisible(gBal)) {
+        int m = MulDiv(24, (int)(gFontDpi ? gFontDpi : 96), 96);
         GetCursorPos(&pt);
         GetWindowRect(gBal, &r);
+        r.left -= m; r.top -= m; r.right += m; r.bottom += m;
         over = PtInRect(&r, pt) ? 1 : 0;
     }
     if (over != gHover) {
@@ -1167,7 +1169,7 @@ static int Dump(const wchar_t *path)
     FILE *f = _wfopen(path, L"wb");
     int i;
     if (!f) return 2;
-    fprintf(f, "RamRiseBalloon 0.3.4 --dump\r\n");
+    fprintf(f, "RamRiseBalloon 0.3.5 --dump\r\n");
     for (i = 0; i < 3; i++) {
         Sample s;
         ProcSnap snap = {0, 0, 0};
