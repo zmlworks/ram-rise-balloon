@@ -1,5 +1,6 @@
 /* Unit tests for RamRiseBalloon trigger judgement (Linux/macOS, no Windows). */
 #include "../judge.h"
+#include "../hover.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -350,6 +351,33 @@ int main(void)
         EQ(idle, RR_STAT_IDLE_MS);
         EQ(RrStatShouldAdd(0, 250, &idle), 0);
     }
+
+    /* Distance to a half-open rect [0,10) x [0,20). */
+    APPROX(RrDistToRect(0, 0, 0, 0, 10, 20), 0, 1e-9);
+    APPROX(RrDistToRect(9, 19, 0, 0, 10, 20), 0, 1e-9);
+    APPROX(RrDistToRect(5, 10, 0, 0, 10, 20), 0, 1e-9);
+    APPROX(RrDistToRect(-1, 10, 0, 0, 10, 20), 1, 1e-9);
+    APPROX(RrDistToRect(10, 10, 0, 0, 10, 20), 1, 1e-9);   /* exclusive right */
+    APPROX(RrDistToRect(5, -4, 0, 0, 10, 20), 4, 1e-9);
+    APPROX(RrDistToRect(5, 20, 0, 0, 10, 20), 1, 1e-9);
+    APPROX(RrDistToRect(-3, -4, 0, 0, 10, 20), 5, 1e-9);    /* 3-4-5 corner */
+    APPROX(RrDistToRect(12, 23, 0, 0, 10, 20), 5, 1e-9);    /* 3-4-5 from inclusive corner (9,19) */
+
+    EQ(RR_HOVER_RANGE_DEF, 96);
+    APPROX(RrHoverFactor(0, 96), RR_HOVER_VIS, 1e-12);
+    APPROX(RrHoverFactor(96, 96), 1.0, 1e-12);
+    APPROX(RrHoverFactor(97, 96), 1.0, 1e-12);
+    APPROX(RrHoverFactor(48, 96), RR_HOVER_VIS + (1.0 - RR_HOVER_VIS) * 0.5, 1e-12);
+    APPROX(RrHoverFactor(24, 96), RR_HOVER_VIS + (1.0 - RR_HOVER_VIS) * 0.25, 1e-12);
+    APPROX(RrHoverFactor(0, 0), RR_HOVER_VIS, 1e-12);
+    APPROX(RrHoverFactor(1, 0), 1.0, 1e-12);
+    APPROX(RrHoverFactor(-1, 96), RR_HOVER_VIS, 1e-12);
+    /* 初期 Opacity=240 での整数アルファ */
+    EQ((int)(240 * RrHoverFactor(0, 96) + 0.5), 84);
+    EQ((int)(240 * RrHoverFactor(96, 96) + 0.5), 240);
+    EQ((int)(240 * RrHoverFactor(48, 96) + 0.5), 162);
+    /* 150% (144 DPI): 96 DIP → 144 px (MulDiv(96, 144, 96)) */
+    EQ(96 * 144 / 96, 144);
 
     if (fails) {
         printf("%d failed / %d checks\n", fails, n);

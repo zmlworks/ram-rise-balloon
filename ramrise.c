@@ -1,5 +1,5 @@
 /*
- * RamRiseBalloon (ram-rise-balloon) v0.3.5
+ * RamRiseBalloon (ram-rise-balloon) v0.3.6
  * RAM 使用量（圧縮分を足した合計）が増えている間、または急に減ったときに、
  * 画面右下に使用量のバルーンを出す常駐アプリ (Windows 10/11 x64)。
  * メモリ圧縮 (Memory Compression) の量も監視し、圧縮が増えているときもバルーンを出す。
@@ -22,7 +22,7 @@
 
 #define APP_NAME     L"RamRiseBalloon"
 #define APP_TITLE    L"RAM 上昇バルーン"
-#define APP_VER      L"0.3.5"
+#define APP_VER      L"0.3.6"
 #define INI_NAME     L"RamRiseBalloon.ini"
 #define MUTEX_NAME   L"Local\\zmlworks.RamRiseBalloon"
 #define RUN_KEY      L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
@@ -43,6 +43,7 @@
 #define HIST_MAX     64
 
 #include "judge.h"
+#include "hover.h"
 
 /* ---------------------------------------------------------------- 設定 (INI) */
 typedef struct {
@@ -54,6 +55,7 @@ typedef struct {
     int minPercent;    /* 使用率がこれ未満なら出さない */
     int showTopProcess;
     int opacity;       /* 0..255 */
+    int hoverRange;    /* 近づいて徐々に透明になる範囲 (DIP, 0..400) */
     int suppressFullscreen;
 } Settings;
 
@@ -83,6 +85,8 @@ static const wchar_t kDefaultIni[] =
     L"ShowTopProcess=1\r\n"
     L"; 不透明度 (80-255)\r\n"
     L"Opacity=240\r\n"
+    L"; マウスが近づくと徐々に透明になる範囲 (DIP, 0-400。0 = 乗ったときだけ)\r\n"
+    L"HoverRange=96\r\n"
     L"; 全画面アプリ・プレゼン中は出さない (1/0)\r\n"
     L"SuppressFullscreen=1\r\n"
     L"; 色の統計は終了時だけ [stats] の HistPlus / HistMinus / HistPct に保存されます\r\n";
@@ -112,6 +116,7 @@ static void LoadSettings(void)
     gS.minPercent = IniInt(L"MinPercent", 0, 0, 100);
     gS.showTopProcess = IniInt(L"ShowTopProcess", 1, 0, 1);
     gS.opacity = IniInt(L"Opacity", 240, 80, 255);
+    gS.hoverRange = IniInt(L"HoverRange", RR_HOVER_RANGE_DEF, 0, RR_HOVER_RANGE_MAX);
     gS.suppressFullscreen = IniInt(L"SuppressFullscreen", 1, 0, 1);
     if (!FileTime(gIni, &gIniTime)) memset(&gIniTime, 0, sizeof gIniTime);
 }
@@ -514,7 +519,8 @@ static int gStatIdleMs;     /* 意味のある変動が無いあいだの経過�
 static int gHold;           /* HoldSec をサンプル数にしたもの */
 static int gPeek;           /* 手動表示の残りサンプル数 */
 static int gShown;          /* 表示中 (フェードアウト中は 0) */
-static int gHover;          /* カーソルがバルーン付近（余白込み） */
+static double gHoverFac = 1.0;  /* 1 = 通常, RR_HOVER_VIS = いちばん薄い */
+static BYTE   gLastAlpha;       /* 直前に UpdateLayeredWindow した不透明度 */
 
 /* アニメーション */
 static int   gAnimDir;      /* +1 表示中, -1 消去中, 0 停止 */
@@ -853,12 +859,23 @@ static void RenderBalloon(void)
     }
 }
 
+static double AnimVis(void)
+{
+    double t = gAnimT, e = 1 - (1 - t) * (1 - t) * (1 - t);   /* ease-out */
+    return gAnimDir >= 0 ? e : t;
+}
+
+static BYTE BalloonAlpha(void)
+{
+    return (BYTE)(gS.opacity * AnimVis() * gHoverFac + 0.5);
+}
+
 static void PresentBalloon(void)
 {
     POINT pt = gBalPos, src = {0, 0};
     SIZE sz;
     BLENDFUNCTION bf;
-    double t = gAnimT, e = 1 - (1 - t) * (1 - t) * (1 - t);   /* ease-out */
+    double e = AnimVis();
     UINT dpi = gFontDpi ? gFontDpi : 96;
     if (!gBmp) return;
     sz.cx = gBW; sz.cy = gBH;
@@ -871,12 +888,9 @@ static void PresentBalloon(void)
         if (pt.x < gWork.left) pt.x = gWork.left;
     }
     bf.BlendOp = AC_SRC_OVER; bf.BlendFlags = 0; bf.AlphaFormat = AC_SRC_ALPHA;
-    {
-        double vis = (gAnimDir >= 0 ? e : t);
-        if (gHover) vis *= 0.35;   /* 近づいている間は下をクリックできるよう薄くする（文字は残す） */
-        bf.SourceConstantAlpha = (BYTE)(gS.opacity * vis + 0.5);
-    }
+    bf.SourceConstantAlpha = BalloonAlpha();
     UpdateLayeredWindow(gBal, NULL, &pt, &sz, gMemDC, &src, 0, &bf, ULW_ALPHA);
+    gLastAlpha = bf.SourceConstantAlpha;
 }
 
 static void StartAnim(int dir)
@@ -891,18 +905,16 @@ static void HoverTick(void)
 {
     POINT pt;
     RECT r;
-    int over = 0;
+    double fac = 1.0;
     if (gBal && IsWindowVisible(gBal)) {
-        int m = MulDiv(24, (int)(gFontDpi ? gFontDpi : 96), 96);
+        int m = MulDiv(gS.hoverRange, (int)(gFontDpi ? gFontDpi : 96), 96);
         GetCursorPos(&pt);
         GetWindowRect(gBal, &r);
-        r.left -= m; r.top -= m; r.right += m; r.bottom += m;
-        over = PtInRect(&r, pt) ? 1 : 0;
+        fac = RrHoverFactor(RrDistToRect(pt.x, pt.y, r.left, r.top, r.right, r.bottom), m);
     }
-    if (over != gHover) {
-        gHover = over;
-        if (gBal && IsWindowVisible(gBal)) PresentBalloon();
-    }
+    gHoverFac = fac;
+    if (gBal && IsWindowVisible(gBal) && BalloonAlpha() != gLastAlpha)
+        PresentBalloon();
 }
 
 static void StartHoverTimer(void)
@@ -912,7 +924,7 @@ static void StartHoverTimer(void)
 
 static void StopHoverTimer(void)
 {
-    gHover = 0;
+    gHoverFac = 1.0;
     if (gBal) KillTimer(gBal, TID_HOVER);
 }
 
@@ -928,10 +940,12 @@ static void ShowBalloon(void)
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
         StartHoverTimer();
+        HoverTick();
         StartAnim(+1);
     } else {
         /* 他の最前面ウィンドウの下に潜らないよう、Z 順だけ上げる (アクティブにはしない) */
         SetWindowPos(gBal, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        HoverTick();
         if (!gAnimDir) PresentBalloon();
     }
 }
@@ -1169,7 +1183,7 @@ static int Dump(const wchar_t *path)
     FILE *f = _wfopen(path, L"wb");
     int i;
     if (!f) return 2;
-    fprintf(f, "RamRiseBalloon 0.3.5 --dump\r\n");
+    fprintf(f, "RamRiseBalloon 0.3.6 --dump\r\n");
     for (i = 0; i < 3; i++) {
         Sample s;
         ProcSnap snap = {0, 0, 0};
